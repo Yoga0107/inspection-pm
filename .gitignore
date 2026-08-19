@@ -1,0 +1,50 @@
+# ==========================
+# Root / umum
+# ==========================
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# ==========================
+# apps/api (Python / FastAPI)
+# ==========================
+apps/api/__pycache__/
+apps/api/**/__pycache__/
+apps/api/*.py[cod]
+apps/api/**/*.py[cod]
+apps/api/.venv/
+apps/api/venv/
+apps/api/*.egg-info/
+apps/api/.pytest_cache/
+apps/api/.mypy_cache/
+apps/api/.ruff_cache/
+apps/api/htmlcov/
+apps/api/.coverage
+
+# ==========================
+# apps/web (Node / Next.js)
+# ==========================
+apps/web/node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/build/
+apps/web/.turbo/
+apps/web/next-env.d.ts
+apps/web/.vercel/
+apps/web/coverage/
+
+# Package manager artefak (simpan salah satu lockfile sesuai yang dipakai tim)
+# apps/web/package-lock.json
+# apps/web/pnpm-lock.yaml
+
+# ==========================
+# Editor / IDE
+# ==========================
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
