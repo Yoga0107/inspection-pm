@@ -1,5 +1,7 @@
 import csv
+import hashlib
 import io
+import re
 import uuid
 from typing import Annotated
 
@@ -21,9 +23,23 @@ from app.services.audit import write_audit_log
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
+# Equipment tree diimpor sebagai baris hierarkis lebar: satu baris = satu jalur penuh
+# dari System sampai ke leaf-nya (bisa berhenti di level manapun, mis. Spare Part yang
+# tidak punya Specification_Spare_Part di antaranya -- kolom itu boleh dikosongkan).
+# Baris dengan System/Sub System/Equipment yang sama akan berbagi node leluhur yang sama
+# (idempotent -- tidak membuat duplikat System/Equipment tiap kali diimpor ulang).
+ASSET_HIERARCHY_COLUMNS: list[tuple[str, AssetLevel]] = [
+    ("System", AssetLevel.system),
+    ("Sub System", AssetLevel.sub_system),
+    ("Equipment", AssetLevel.equipment),
+    ("Sub_Equipment", AssetLevel.sub_equipment),
+    ("Specification_Spare_Part", AssetLevel.specification_spare_part),
+    ("Spare_Part", AssetLevel.spare_part),
+]
+
 # Kolom wajib per entitas (PRD §4.3.1) - dipakai untuk template & validasi.
 TEMPLATE_COLUMNS: dict[str, list[str]] = {
-    "asset_nodes": ["code", "name", "level", "parent_code", "location", "status"],
+    "asset_nodes": [c for c, _ in ASSET_HIERARCHY_COLUMNS] + ["Location", "Status"],
     "checklist_items": ["template_id", "seq", "label", "input_type", "unit", "is_required"],
     "checklist_item_thresholds": ["item_id", "band", "operator", "min_value", "max_value", "boolean_expected_value"],
     "inspection_schedules": ["asset_node_id", "template_id", "frequency", "shift", "assigned_role", "assigned_user_id"],
@@ -69,18 +85,24 @@ def _parse_float(raw: str | None) -> float | None:
         return None
 
 
+def _row_hierarchy_path(row: dict) -> list[tuple[str, AssetLevel, str]]:
+    """
+    Ekstrak jalur (col_name, level, value) dari baris CSV. Kolom yang kosong di TENGAH
+    (mis. Specification_Spare_Part kosong tapi Spare_Part terisi) dilewati -- bukan
+    dianggap error -- sehingga Spare_Part langsung menempel sebagai anak dari
+    Sub_Equipment. Ini konvensi yang dipakai data lapangan sesungguhnya.
+    """
+    path = []
+    for col_name, level in ASSET_HIERARCHY_COLUMNS:
+        value = (row.get(col_name) or "").strip()
+        if value:
+            path.append((col_name, level, value))
+    return path
+
+
 def _validate_asset_nodes_row(row: dict, plant_id, db: Session) -> tuple[bool, str | None]:
-    if not row.get("code") or not row.get("name") or not row.get("level"):
-        return False, "code, name, dan level wajib diisi"
-    try:
-        AssetLevel(row["level"])
-    except ValueError:
-        return False, f"level '{row['level']}' tidak valid"
-    parent_code = row.get("parent_code")
-    if parent_code:
-        parent = db.scalar(select(AssetNode).where(AssetNode.code == parent_code, AssetNode.plant_id == plant_id))
-        if not parent:
-            return False, f"parent_code '{parent_code}' tidak ditemukan di plant ini"
+    if not (row.get("System") or "").strip():
+        return False, "Kolom 'System' wajib diisi (root hierarki)"
     return True, None
 
 
@@ -231,41 +253,82 @@ async def validate_import(
 # waktu validate dan commit - kasus ini ditangani per-row dengan skip + catat).
 # ============================================================================
 
+def _slugify_code(value: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", value.strip()).strip("-").upper()
+    return slug or "NODE"
+
+
+def _generate_asset_code(value: str, parent: AssetNode | None) -> str:
+    """
+    Kode dibuat otomatis dari nama node + hash pendek dari parent, karena format CSV
+    hierarkis tidak menyediakan kolom 'code' eksplisit per node (beda dari baris
+    System/Sub System/Equipment yang sama akan menghasilkan kode yang sama pula secara
+    deterministik -- konsisten dengan get-or-create di bawah, aman untuk re-import).
+    """
+    slug = _slugify_code(value)
+    parent_key = str(parent.id) if parent else "root"
+    suffix = hashlib.md5(parent_key.encode()).hexdigest()[:6].upper()
+    return f"{slug}-{suffix}"[:64]
+
+
 def _commit_asset_nodes(rows: list[dict], batch: ImportBatch, db: Session, actor_id) -> tuple[int, int, list[dict]]:
     created = updated = 0
     skipped = []
+
     for row in rows:
-        existing = db.scalar(select(AssetNode).where(AssetNode.code == row["code"], AssetNode.plant_id == batch.plant_id))
-        parent = None
+        path = _row_hierarchy_path(row)
+        if not path:
+            skipped.append({"data": row, "error": "Tidak ada level hierarki terisi"})
+            continue
+
+        parent: AssetNode | None = None
         parent_path = ""
-        if row.get("parent_code"):
-            parent = db.scalar(select(AssetNode).where(AssetNode.code == row["parent_code"], AssetNode.plant_id == batch.plant_id))
-            if not parent:
-                skipped.append({"data": row, "error": "parent_code tidak ditemukan lagi saat commit"})
-                continue
-            parent_path = parent.path
-        if existing:
-            existing.name = row["name"]
-            existing.level = AssetLevel(row["level"])
-            existing.location = row.get("location")
-            existing.status = row.get("status")
-            updated += 1
-            write_audit_log(db, actor_id=actor_id, plant_id=batch.plant_id, entity="asset_nodes",
-                             entity_id=existing.id, action=AuditAction.update, diff={"after": row},
-                             import_batch_id=batch.id)
-        else:
-            node = AssetNode(
-                plant_id=batch.plant_id, parent_id=parent.id if parent else None,
-                code=row["code"], name=row["name"], level=AssetLevel(row["level"]),
-                path=f"{parent_path}.{row['code']}" if parent_path else row["code"],
-                location=row.get("location"), status=row.get("status"),
+        for idx, (_col_name, level, value) in enumerate(path):
+            is_leaf = idx == len(path) - 1
+
+            existing = db.scalar(
+                select(AssetNode).where(
+                    AssetNode.plant_id == batch.plant_id,
+                    AssetNode.parent_id == (parent.id if parent else None),
+                    AssetNode.name == value,
+                    AssetNode.level == level,
+                    AssetNode.deleted_at.is_(None),
+                )
             )
-            db.add(node)
-            db.flush()
-            created += 1
-            write_audit_log(db, actor_id=actor_id, plant_id=batch.plant_id, entity="asset_nodes",
-                             entity_id=node.id, action=AuditAction.create, diff={"after": row},
-                             import_batch_id=batch.id)
+
+            if existing:
+                node = existing
+                if is_leaf and (row.get("Location") or row.get("Status")):
+                    if row.get("Location"):
+                        node.location = row["Location"]
+                    if row.get("Status"):
+                        node.status = row["Status"]
+                    updated += 1
+                    write_audit_log(db, actor_id=actor_id, plant_id=batch.plant_id, entity="asset_nodes",
+                                     entity_id=node.id, action=AuditAction.update, diff={"after": row},
+                                     import_batch_id=batch.id)
+                # Node perantara (System/Sub System/dst) yang sudah ada dan node leaf
+                # tanpa perubahan Location/Status tidak dihitung update -- hanya dipakai
+                # ulang sebagai parent untuk level berikutnya (idempotent, tanpa noise).
+            else:
+                code = _generate_asset_code(value, parent)
+                new_path = f"{parent_path}.{code}" if parent_path else code
+                node = AssetNode(
+                    plant_id=batch.plant_id, parent_id=parent.id if parent else None,
+                    code=code, name=value, level=level, path=new_path,
+                    location=row.get("Location") if is_leaf else None,
+                    status=row.get("Status") if is_leaf else None,
+                )
+                db.add(node)
+                db.flush()
+                created += 1
+                write_audit_log(db, actor_id=actor_id, plant_id=batch.plant_id, entity="asset_nodes",
+                                 entity_id=node.id, action=AuditAction.create, diff={"after": row},
+                                 import_batch_id=batch.id)
+
+            parent = node
+            parent_path = node.path
+
     return created, updated, skipped
 
 

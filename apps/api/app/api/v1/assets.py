@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, get_current_user, get_scoped_db, require_roles, enforce_plant_scope
 from app.models.plant import UserRole
-from app.models.asset import AssetNode
+from app.models.asset import AssetNode, ASSET_LEVEL_ORDER
 from app.models.audit import AuditAction
 from app.schemas.common import AssetNodeCreate, AssetNodeOut
 from app.services.audit import write_audit_log
@@ -90,7 +90,19 @@ def create_asset(
         if parent.plant_id != plant_id:
             # Validasi sub-node tidak boleh beda plant dari parent-nya (PRD §13.6).
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Parent node berasal dari plant lain")
+        # Hierarki wajib berurutan: System -> Sub System -> Equipment -> Sub_Equipment ->
+        # Specification_Spare_Part -> Spare_Part. Anak harus tepat satu level di bawah parent-nya.
+        expected_child_level = ASSET_LEVEL_ORDER[ASSET_LEVEL_ORDER.index(parent.level) + 1] \
+            if ASSET_LEVEL_ORDER.index(parent.level) + 1 < len(ASSET_LEVEL_ORDER) else None
+        if expected_child_level is None or payload.level != expected_child_level:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"Level tidak sesuai hierarki: node dengan parent berlevel '{parent.level.value}' "
+                f"harus berlevel '{expected_child_level.value if expected_child_level else '-'}'",
+            )
         parent_path = parent.path
+    elif payload.level != ASSET_LEVEL_ORDER[0]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Node tanpa parent harus berlevel '{ASSET_LEVEL_ORDER[0].value}' (root)")
 
     node = AssetNode(
         plant_id=plant_id,

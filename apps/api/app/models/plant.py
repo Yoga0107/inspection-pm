@@ -40,6 +40,17 @@ class User(UUIDPKMixin, TimestampMixin, SoftDeleteMixin, Base):
         UUID(as_uuid=True), ForeignKey("plants.id"), nullable=True, index=True
     )
 
+    # Struktur organisasi (atasan langsung): teknisi -> supervisor -> planner_manager.
+    # - technician.supervisor_id merujuk ke seorang user berrole 'supervisor' (atasannya).
+    # - supervisor.supervisor_id merujuk ke seorang user berrole 'planner_manager' (atasannya).
+    # - planner_manager & superadmin tidak punya atasan (selalu NULL).
+    # Dipakai untuk membatasi antrean approval: seorang supervisor hanya melihat submission
+    # dari teknisi yang menjadi bawahannya, dan planner/manager hanya melihat task yang sudah
+    # disetujui oleh supervisor yang menjadi bawahannya (lihat app/api/v1/reports.py).
+    supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
+
     @property
     def is_corporate(self) -> bool:
         return self.plant_id is None

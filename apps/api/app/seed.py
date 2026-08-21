@@ -9,6 +9,8 @@ Membuat:
 - 1 superadmin (corporate, plant_id=None) -- satu-satunya role yang bisa kelola user & plant
 - User per role: 1 planner_manager corporate (plant_id=None), dan per plant:
   1 planner_manager plant-level, 1 supervisor, 1 technician
+- Struktur organisasi per plant: planner.X -> supervisor.X -> technician.X
+  (User.supervisor_id), dipakai untuk membatasi antrean approval per hierarki
 - 1 checklist template + 3 checklist item (boolean, numeric, dropdown) + threshold contoh
 - 1 equipment tree contoh (System -> Equipment) di PLANT-A
 
@@ -52,6 +54,17 @@ def run():
                  full_name="Teknisi Plant B", role=UserRole.technician, plant_id=plant_b.id),
         ]
         db.add_all(users)
+        db.flush()
+
+        # Struktur organisasi (User.supervisor_id): planner_manager -> supervisor -> technician.
+        # planner_manager & superadmin tidak punya atasan. Tanpa ini, antrean approval
+        # (GET /reports/approval-queue) akan selalu kosong untuk supervisor/planner
+        # karena filternya berbasis hierarki, bukan lagi "semua task di plant".
+        by_email = {u.email: u for u in users}
+        by_email["supervisor.a@example.com"].supervisor_id = by_email["planner.a@example.com"].id
+        by_email["technician.a@example.com"].supervisor_id = by_email["supervisor.a@example.com"].id
+        by_email["supervisor.b@example.com"].supervisor_id = by_email["planner.b@example.com"].id
+        by_email["technician.b@example.com"].supervisor_id = by_email["supervisor.b@example.com"].id
         db.flush()
 
         # Equipment tree contoh di Plant A: System -> Equipment
@@ -113,7 +126,8 @@ def run():
         db.commit()
         print("Seed selesai. Password semua user contoh:", SEED_PASSWORD)
         for u in users:
-            print(f"  - {u.email} ({u.role.value}, plant={'corporate' if u.plant_id is None else u.plant_id})")
+            boss = f", atasan={u.supervisor_id}" if u.supervisor_id else ""
+            print(f"  - {u.email} ({u.role.value}, plant={'corporate' if u.plant_id is None else u.plant_id}{boss})")
     finally:
         db.close()
 

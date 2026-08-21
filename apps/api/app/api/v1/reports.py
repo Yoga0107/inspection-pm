@@ -3,9 +3,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.deps import CurrentUser, get_scoped_db, get_current_user
+from app.models.plant import User
 from app.models.task import InspectionTask, TaskStatus
 from app.models.finding import Finding, FindingSeverity
 
@@ -59,10 +60,32 @@ def approval_queue(
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     role: str = "supervisor",
 ):
+    """
+    Antrean approval dibatasi mengikuti struktur organisasi (User.supervisor_id,
+    lihat app/models/plant.py), BUKAN seluruh task di plant:
+    - supervisor: hanya task milik teknisi yang menjadi bawahan langsungnya.
+    - planner_manager: hanya task yang sudah disetujui oleh supervisor yang
+      menjadi bawahan langsungnya (task.supervisor_id = supervisor yang approve).
+    Catatan: teknisi/supervisor yang belum di-set atasannya (supervisor_id NULL)
+    tidak akan muncul di antrean siapa pun -- lengkapi struktur organisasi lewat
+    halaman Admin > Manajemen User.
+    """
     if role == "supervisor":
-        stmt = select(InspectionTask).where(InspectionTask.status == TaskStatus.submitted)
+        stmt = (
+            select(InspectionTask)
+            .join(User, User.id == InspectionTask.assigned_user_id)
+            .where(InspectionTask.status == TaskStatus.submitted, User.supervisor_id == current_user.id)
+        )
     else:
-        stmt = select(InspectionTask).where(InspectionTask.status == TaskStatus.supervisor_approved)
+        decided_by = aliased(User)
+        stmt = (
+            select(InspectionTask)
+            .join(decided_by, decided_by.id == InspectionTask.supervisor_id)
+            .where(
+                InspectionTask.status == TaskStatus.supervisor_approved,
+                decided_by.supervisor_id == current_user.id,
+            )
+        )
     if current_user.plant_id is not None:
         stmt = stmt.where(InspectionTask.plant_id == current_user.plant_id)
     tasks = db.scalars(stmt).all()

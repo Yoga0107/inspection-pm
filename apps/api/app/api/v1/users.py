@@ -32,6 +32,44 @@ def _validate_role_plant(role: UserRole, plant_id: uuid.UUID | None, db: Session
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "plant_id tidak valid")
 
 
+def _validate_hierarchy(
+    *, user_id: uuid.UUID | None, role: UserRole, plant_id: uuid.UUID | None,
+    supervisor_id: uuid.UUID | None, db: Session,
+) -> None:
+    """
+    Struktur organisasi (lihat app/models/plant.py User.supervisor_id):
+    technician -> supervisor -> planner_manager. planner_manager & superadmin
+    tidak boleh punya atasan. Dipanggil dari create_user & update_user.
+    """
+    if role in (UserRole.planner_manager, UserRole.superadmin):
+        if supervisor_id is not None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, f"Role {role.value} tidak memiliki atasan (supervisor_id harus kosong)"
+            )
+        return
+
+    # technician & supervisor WAJIB punya atasan agar bisa muncul di antrean approval siapa pun.
+    if supervisor_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Role {role.value} wajib memiliki atasan (supervisor_id)")
+
+    if user_id is not None and supervisor_id == user_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "User tidak bisa menjadi atasan dirinya sendiri")
+
+    boss = db.get(User, supervisor_id)
+    if not boss or boss.deleted_at is not None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "supervisor_id tidak valid")
+
+    if role == UserRole.technician and boss.role != UserRole.supervisor:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Atasan seorang teknisi harus berrole supervisor")
+    if role == UserRole.supervisor and boss.role != UserRole.planner_manager:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Atasan seorang supervisor harus berrole planner_manager")
+
+    # Atasan corporate (plant_id None) boleh membawahi user di plant mana pun; kalau atasan
+    # plant-level, harus plant yang sama.
+    if boss.plant_id is not None and plant_id is not None and boss.plant_id != plant_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Atasan harus berada di plant yang sama")
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Annotated[Session, Depends(get_db)],
@@ -47,6 +85,42 @@ def list_users(
     return db.scalars(stmt.order_by(User.full_name)).all()
 
 
+@router.get("/technicians", response_model=list[UserOut])
+def list_technicians(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[CurrentUser, Depends(require_roles(UserRole.planner_manager, UserRole.supervisor))],
+):
+    """
+    Daftar teknisi yang boleh dipilih sebagai penerima tugas langsung (mis. saat
+    membuat jadwal inspeksi, lihat app/api/v1/schedules.py & ScheduleCreate.assigned_user_id).
+    - planner_manager: semua teknisi aktif di plant-nya (atau semua plant kalau corporate).
+    - supervisor: hanya teknisi yang menjadi bawahan langsungnya (User.supervisor_id).
+    """
+    stmt = select(User).where(
+        User.deleted_at.is_(None), User.is_active.is_(True), User.role == UserRole.technician
+    )
+    if current_user.plant_id is not None:
+        stmt = stmt.where(User.plant_id == current_user.plant_id)
+    if current_user.role == UserRole.supervisor:
+        stmt = stmt.where(User.supervisor_id == current_user.id)
+    return db.scalars(stmt.order_by(User.full_name)).all()
+
+
+@router.get("/supervisors", response_model=list[UserOut])
+def list_supervisors(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[CurrentUser, Depends(require_roles(UserRole.planner_manager))],
+):
+    """Daftar supervisor bawahan langsung planner/manager ini -- untuk keperluan referensi tim."""
+    stmt = select(User).where(
+        User.deleted_at.is_(None), User.is_active.is_(True), User.role == UserRole.supervisor,
+        User.supervisor_id == current_user.id,
+    )
+    if current_user.plant_id is not None:
+        stmt = stmt.where(User.plant_id == current_user.plant_id)
+    return db.scalars(stmt.order_by(User.full_name)).all()
+
+
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def create_user(
     payload: UserCreate,
@@ -54,6 +128,10 @@ def create_user(
     current_user: Annotated[CurrentUser, Depends(require_superadmin)],
 ):
     _validate_role_plant(payload.role, payload.plant_id, db)
+    _validate_hierarchy(
+        user_id=None, role=payload.role, plant_id=payload.plant_id,
+        supervisor_id=payload.supervisor_id, db=db,
+    )
 
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing:
@@ -65,6 +143,7 @@ def create_user(
         full_name=payload.full_name,
         role=payload.role,
         plant_id=payload.plant_id,
+        supervisor_id=payload.supervisor_id,
     )
     db.add(user)
     db.flush()
@@ -92,7 +171,13 @@ def update_user(
 
     new_role = payload.role if payload.role is not None else user.role
     new_plant_id = payload.plant_id if "plant_id" in payload.model_fields_set else user.plant_id
+    new_supervisor_id = (
+        payload.supervisor_id if "supervisor_id" in payload.model_fields_set else user.supervisor_id
+    )
     _validate_role_plant(new_role, new_plant_id, db)
+    _validate_hierarchy(
+        user_id=user.id, role=new_role, plant_id=new_plant_id, supervisor_id=new_supervisor_id, db=db,
+    )
 
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():

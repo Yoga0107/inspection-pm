@@ -4,6 +4,34 @@ from pydantic import BaseModel
 from app.models.checklist import InputType, ThresholdBand, ThresholdOperator
 
 
+class ChecklistTemplateCreate(BaseModel):
+    name: str
+    applies_to_level: str
+    asset_type: str
+    is_active: bool = True
+
+
+class ChecklistTemplateUpdate(BaseModel):
+    name: str | None = None
+    applies_to_level: str | None = None
+    asset_type: str | None = None
+    is_active: bool | None = None
+    # Menaikkan version dilakukan manual oleh planner saat perubahan template dianggap
+    # signifikan (mis. urutan/isi item berubah drastis) -- lihat PRD §4.2 riwayat versi.
+    version: int | None = None
+
+
+class ChecklistTemplateOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    applies_to_level: str
+    asset_type: str
+    is_active: bool
+    version: int
+
+    model_config = {"from_attributes": True}
+
+
 class ChecklistItemCreate(BaseModel):
     template_id: uuid.UUID
     seq: int = 0

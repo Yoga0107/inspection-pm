@@ -14,7 +14,21 @@ class AssetLevel(str, enum.Enum):
     sub_system = "sub_system"
     equipment = "equipment"
     sub_equipment = "sub_equipment"
+    specification_spare_part = "specification_spare_part"
     spare_part = "spare_part"
+
+
+# Urutan hierarki yang wajib diikuti (parent suatu level harus berasal dari level tepat
+# sebelumnya dalam daftar ini). Dipakai untuk validasi create_asset (lihat app/api/v1/assets.py)
+# dan untuk membangun dropdown berjenjang di frontend (Jadwal Inspeksi).
+ASSET_LEVEL_ORDER: list[AssetLevel] = [
+    AssetLevel.system,
+    AssetLevel.sub_system,
+    AssetLevel.equipment,
+    AssetLevel.sub_equipment,
+    AssetLevel.specification_spare_part,
+    AssetLevel.spare_part,
+]
 
 
 class AssetNode(UUIDPKMixin, TimestampMixin, SoftDeleteMixin, PlantScopedMixin, Base):

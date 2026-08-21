@@ -19,6 +19,9 @@ export interface ManagedUser {
   full_name: string;
   role: UserRole;
   plant_id: string | null;
+  // Atasan langsung: technician -> supervisor, supervisor -> planner_manager.
+  // null untuk planner_manager & superadmin (tidak punya atasan).
+  supervisor_id: string | null;
   is_active: boolean;
 }
 
@@ -31,7 +34,34 @@ export interface Plant {
   is_active: boolean;
 }
 
-export type AssetLevel = "system" | "sub_system" | "equipment" | "sub_equipment" | "spare_part";
+export type AssetLevel =
+  | "system"
+  | "sub_system"
+  | "equipment"
+  | "sub_equipment"
+  | "specification_spare_part"
+  | "spare_part";
+
+// Urutan hierarki wajib: System > Sub System > Equipment > Sub Equipment >
+// Specification/Spare Part > Spare Part. Dipakai untuk dropdown berjenjang
+// (lihat admin/schedules/page.tsx) & label tampilan.
+export const ASSET_LEVEL_ORDER: AssetLevel[] = [
+  "system",
+  "sub_system",
+  "equipment",
+  "sub_equipment",
+  "specification_spare_part",
+  "spare_part",
+];
+
+export const ASSET_LEVEL_LABEL: Record<AssetLevel, string> = {
+  system: "System",
+  sub_system: "Sub System",
+  equipment: "Equipment",
+  sub_equipment: "Sub Equipment",
+  specification_spare_part: "Specification / Spare Part",
+  spare_part: "Spare Part",
+};
 
 export interface AssetNode {
   id: string;

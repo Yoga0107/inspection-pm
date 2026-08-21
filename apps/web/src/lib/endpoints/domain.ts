@@ -12,6 +12,12 @@ export interface ChecklistTemplate {
 
 export const checklistTemplatesApi = {
   list: () => api.get<ChecklistTemplate[]>("/checklist-templates"),
+  create: (payload: { name: string; applies_to_level: string; asset_type: string; is_active?: boolean }) =>
+    api.post<ChecklistTemplate>("/checklist-templates", payload),
+  update: (id: string, payload: Partial<Omit<ChecklistTemplate, "id">>) =>
+    api.patch<ChecklistTemplate>(`/checklist-templates/${id}`, payload),
+  remove: (id: string) => api.delete(`/checklist-templates/${id}`),
+  restore: (id: string) => api.post<ChecklistTemplate>(`/checklist-templates/${id}/restore`),
 };
 
 export const findingsApi = {
