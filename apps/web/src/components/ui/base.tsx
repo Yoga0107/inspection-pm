@@ -70,6 +70,10 @@ const badgeVariants = {
   overdue: "bg-red-100 text-red-700",
   open: "bg-amber-100 text-amber-700",
   acknowledged: "bg-blue-100 text-blue-700",
+  solution_proposed: "bg-purple-100 text-purple-700",
+  pending_feedback: "bg-purple-100 text-purple-700",
+  approved: "bg-green-100 text-green-700",
+  needs_revision: "bg-amber-100 text-amber-700",
   closed: "bg-green-100 text-green-700",
   default: "bg-gray-100 text-gray-700",
 } as const;

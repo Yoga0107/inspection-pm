@@ -14,7 +14,8 @@ Membuat:
 - 1 checklist template + 3 checklist item (boolean, numeric, dropdown) + threshold contoh
 - 1 equipment tree contoh (System -> Equipment) di PLANT-A
 
-Password semua user seed: "Password123!"
+Password semua user seed (kecuali superadmin): "Password123!"
+Superadmin: yoga.putra@cpp.co.id / qweqwe123
 """
 import uuid
 
@@ -26,6 +27,9 @@ from app.models.checklist import ChecklistTemplate, ChecklistItem, ChecklistItem
 
 SEED_PASSWORD = "Password123!"
 
+SUPERADMIN_EMAIL = "yoga.putra@cpp.co.id"
+SUPERADMIN_PASSWORD = "qweqwe123"
+
 
 def run():
     db = SessionLocal()
@@ -36,7 +40,7 @@ def run():
         db.flush()
 
         users = [
-            User(email="superadmin@example.com", password_hash=hash_password(SEED_PASSWORD),
+            User(email=SUPERADMIN_EMAIL, password_hash=hash_password(SUPERADMIN_PASSWORD),
                  full_name="Super Admin", role=UserRole.superadmin, plant_id=None),
             User(email="corporate.manager@example.com", password_hash=hash_password(SEED_PASSWORD),
                  full_name="Corporate Planner/Manager", role=UserRole.planner_manager, plant_id=None),
@@ -124,10 +128,11 @@ def run():
         ])
 
         db.commit()
-        print("Seed selesai. Password semua user contoh:", SEED_PASSWORD)
+        print("Seed selesai.")
         for u in users:
             boss = f", atasan={u.supervisor_id}" if u.supervisor_id else ""
-            print(f"  - {u.email} ({u.role.value}, plant={'corporate' if u.plant_id is None else u.plant_id}{boss})")
+            pw = SUPERADMIN_PASSWORD if u.email == SUPERADMIN_EMAIL else SEED_PASSWORD
+            print(f"  - {u.email} / {pw} ({u.role.value}, plant={'corporate' if u.plant_id is None else u.plant_id}{boss})")
     finally:
         db.close()
 

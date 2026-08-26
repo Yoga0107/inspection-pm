@@ -158,7 +158,8 @@ export interface SubmitPayload {
 }
 
 export type FindingSeverity = "critical" | "super_critical";
-export type FindingStatus = "open" | "acknowledged" | "closed";
+export type FindingStatus = "open" | "acknowledged" | "solution_proposed" | "closed";
+export type FindingResolutionDecision = "pending_feedback" | "approved" | "needs_revision";
 
 export interface Finding {
   id: string;
@@ -170,6 +171,56 @@ export interface Finding {
   status: FindingStatus;
   created_at: string;
   closed_at: string | null;
+}
+
+export interface FindingResultContext {
+  value_text: string | null;
+  value_number: number | null;
+  value_bool: boolean | null;
+  note: string | null;
+}
+
+export interface FindingTaskContext {
+  id: string;
+  due_date: string;
+  submitted_at: string | null;
+  assigned_user_id: string;
+  assigned_user_name: string;
+  general_condition: string | null;
+  findings_note: string | null;
+  temporary_action: string | null;
+}
+
+export interface FindingResolution {
+  id: string;
+  finding_id: string;
+  proposed_by: string;
+  proposed_by_name: string;
+  proposed_solution: string;
+  decision: FindingResolutionDecision;
+  reviewed_by: string | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  feedback_note: string | null;
+  created_at: string;
+}
+
+export interface FindingDetail {
+  id: string;
+  severity: FindingSeverity;
+  description: string | null;
+  status: FindingStatus;
+  created_at: string;
+  closed_at: string | null;
+  asset_node_id: string;
+  asset_path_label: string;
+  item_id: string;
+  item_label: string;
+  item_unit: string | null;
+  result: FindingResultContext | null;
+  photo_urls: string[];
+  task: FindingTaskContext;
+  resolutions: FindingResolution[];
 }
 
 export interface DailySummary {

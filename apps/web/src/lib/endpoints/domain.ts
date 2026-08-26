@@ -1,5 +1,16 @@
 import { api } from "@/lib/api";
-import type { Finding, FindingStatus, ChecklistItem, Threshold, Schedule, AuditLogEntry, ImportBatch } from "@/types";
+import type {
+  Finding,
+  FindingStatus,
+  FindingDetail,
+  FindingResolution,
+  FindingResolutionDecision,
+  ChecklistItem,
+  Threshold,
+  Schedule,
+  AuditLogEntry,
+  ImportBatch,
+} from "@/types";
 
 export interface ChecklistTemplate {
   id: string;
@@ -22,7 +33,16 @@ export const checklistTemplatesApi = {
 
 export const findingsApi = {
   list: (params: { status_?: string; severity?: string } = {}) => api.get<Finding[]>("/findings", { params }),
+  detail: (id: string) => api.get<FindingDetail>(`/findings/${id}`),
   updateStatus: (id: string, status: FindingStatus) => api.patch<Finding>(`/findings/${id}`, { status }),
+  // Supervisor mengajukan usulan solusi -> finding pindah ke status solution_proposed.
+  proposeResolution: (findingId: string, proposed_solution: string) =>
+    api.post<FindingResolution>(`/findings/${findingId}/resolutions`, { proposed_solution }),
+  // Daftar usulan solusi dari bawahan langsung yang menunggu feedback planner/manager ini.
+  feedbackInbox: () => api.get<FindingResolution[]>("/findings/resolutions/inbox"),
+  // Atasan memberi feedback: approved -> finding closed, needs_revision -> kembali ke acknowledged.
+  giveFeedback: (resolutionId: string, decision: FindingResolutionDecision, feedback_note?: string) =>
+    api.post<FindingResolution>(`/findings/resolutions/${resolutionId}/feedback`, { decision, feedback_note }),
 };
 
 export const checklistApi = {
